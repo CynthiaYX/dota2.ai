@@ -689,4 +689,91 @@ describe('Midway AI Co-Pilot, Run Review & Live .dem Audit', () => {
     expect(element('.mw-ag-stage').textContent).not.toContain('不应出现的旧上下文回答');
     expect(document.querySelectorAll('.mw-ag-turn')).toHaveLength(0);
   });
+
+  it('preserves partial-coverage + and fight ratio markers on the Boss DMG KPI when total boss damage is null', async () => {
+    const partialTrace = {
+      id: '9149999044', status: 'ready', stage: null, reason: null, retry_in_sec: null,
+      can_parse: false, can_upload_dem: false,
+      trace: {
+        schema: 'dota2.ai/midway-trace@1', difficulty: 5, difficulty_label: 'N5', win: false, duration_sec: 1400,
+        affix_manager_seen: true, warnings: [], hero: 'sniper', relics: [], unattributable_relics_count: 0,
+        battles: [],
+        deaths: { total_deaths: 2, deaths_with_pre_death_state: 2, deaths_with_ready_unused_save: 1, items: [] },
+        team_audit: {
+          team_boss_damage_dealt: null,
+          observed_team_boss_damage_dealt: 30000,
+          boss_progression: [],
+          heroes: [{
+            slot: 0, hero: 'sniper', hero_name: '狙击手', role: 'DPS',
+            total_boss_damage_dealt: null,
+            observed_boss_damage_dealt: 18500,
+            boss_damage_fights_observed: 1,
+            boss_fights_total: 2,
+            boss_damage_share_pct: null,
+            total_boss_damage_taken: null,
+            total_deaths: 2,
+            deaths_with_ready_unused_save: 1,
+            defensive_activations: 1,
+            box_damage: null, clown_damage: null,
+            has_defensive_save_at_latest_boss: true,
+            held_defensive_saves: ['黑皇杖'],
+            latest_boss_sockets: null,
+          }],
+          gaps: ['incomplete_boss_damage'],
+        },
+        gaps: [],
+      },
+    };
+    transport.mockResolvedValueOnce(Response.json({
+      id: '9149999044', win: false, duration: 1400, parsed: true, difficulty: 'N5', canSupplement: false,
+      players: [
+        { hero: 'sniper', level: 18, deaths: 2, spent: 21000, items: ['代达罗斯之殇'], itemKeys: ['greater_crit'], skills: null, fights: null, purchases: null, souvenirs: null },
+        { hero: 'axe', level: 18, deaths: 1, spent: 19000, items: null, skills: null, fights: null, purchases: null, souvenirs: null },
+        { hero: 'oracle', level: 17, deaths: 0, spent: 18000, items: null, skills: null, fights: null, purchases: null, souvenirs: null },
+        { hero: 'marci', level: 18, deaths: 1, spent: 20000, items: null, skills: null, fights: null, purchases: null, souvenirs: null },
+      ],
+      replay_trace: partialTrace,
+    }));
+    mount('lang=zh&tab=review&hero=sniper&match=9149999044');
+    await screen.findByText(/已完成本场 \.dem 录像解析/);
+    const kpiText = element('.mw-rev-kpis').textContent ?? '';
+    expect(kpiText).toMatch(/18,?500\+/);
+    expect(kpiText).toContain('1/2');
+  });
+
+  it('preserves missing boss damage in the OpenDota KPI fallback without summing null fights as zero', async () => {
+    transport.mockResolvedValueOnce(Response.json({
+      id: '9149999055', win: false, duration: 1500, parsed: true, difficulty: null, canSupplement: false,
+      players: [
+        {
+          hero: 'sniper', level: 18, deaths: 2, spent: 21000, items: ['代达罗斯之殇'], itemKeys: ['greater_crit'],
+          skills: null, purchases: null, souvenirs: null,
+          fights: [
+            { boss: '潮汐猎人', dealt: 14200, taken: 1800, deaths: null },
+            { boss: '斯温', dealt: null, taken: 3200, deaths: [1100] },
+          ],
+        },
+        {
+          hero: 'axe', level: 18, deaths: 1, spent: 19000, items: null,
+          skills: null, purchases: null, souvenirs: null,
+          fights: [
+            { boss: '潮汐猎人', dealt: null, taken: 4200, deaths: null },
+          ],
+        },
+        { hero: 'oracle', level: 17, deaths: 0, spent: 18000, items: null, skills: null, fights: null, purchases: null, souvenirs: null },
+        { hero: 'marci', level: 18, deaths: 1, spent: 20000, items: null, skills: null, fights: null, purchases: null, souvenirs: null },
+      ],
+    }));
+    mount('lang=zh&tab=review&hero=sniper&match=9149999055');
+    await waitFor(() => expect(team()).toHaveLength(4));
+    const sniperKpi = element('.mw-rev-kpis').textContent ?? '';
+    expect(sniperKpi).toMatch(/14,?200\+/);
+    expect(sniperKpi).toContain('1/2');
+
+    // Switching to a teammate whose recorded boss fight has only dealt: null shows unknown, never 0
+    fireEvent.click(within(element('.mw-team-picker')).getByRole('button', { name: /斧王/ }));
+    const axeKpi = element('.mw-rev-kpis').textContent ?? '';
+    expect(axeKpi).toContain(labels.unknown.zh);
+    expect(axeKpi).not.toContain('0+');
+  });
 });
