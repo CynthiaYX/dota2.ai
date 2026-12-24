@@ -817,7 +817,35 @@ describe('Midway AI Co-Pilot, Run Review & Live .dem Audit', () => {
       },
     }));
     mount('lang=zh&tab=review&hero=windrunner&match=9163599161');
-    await screen.findByText('构建审计');
-    expect(element('.mw-parse-stepper li[data-state="active"]').textContent).toBe('构建审计');
+    await waitFor(() => expect(element('.mw-parse-stepper li[data-state="active"]').textContent).toBe('构建审计'));
+    // Review Intelligence Studio: living Digital-Human Coach reacts to parsing state, hides unrelated Top-5 hero bar, and supports Enter-to-send
+    expect(element('.mw-review-stage').getAttribute('data-mood')).toBe('investigating');
+    expect(element('.mw-review-stage .hc-scene-badge').textContent).toBe('构建审计');
+    expect(document.querySelector('.mw-quick-heroes')).toBeNull();
+    expect(document.querySelector('.mw-runbar-toggle')).toBeNull();
+
+    transport.mockResolvedValueOnce(reply());
+    // BYOK editor stays outside the conversation <form> (no nested forms)
+    expect(element('.mw-composer-box').querySelector('.om-byok-bar')).toBeNull();
+    expect(element('.mw-composer-foot .om-byok-bar')).toBeTruthy();
+
+    change('.mw-composer-box textarea', '我前两波为什么会死？');
+    fireEvent.keyDown(element('.mw-composer-box textarea'), { key: 'Enter' });
+    await screen.findByText(advice);
+
+    // Switching back to Guide with Voice enabled lets only the active Guide stage speak (never the hidden Review stage)
+    const speak = vi.fn();
+    const cancel = vi.fn();
+    class FakeUtterance {
+      text: string; lang = ''; pitch = 1; rate = 1;
+      constructor(t: string) { this.text = t; }
+    }
+    vi.stubGlobal('speechSynthesis', { speak, cancel });
+    vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+    tab(T.guide.zh);
+    await waitFor(() => expect(element('.mw-content').hasAttribute('hidden')).toBe(false));
+    fireEvent.click(within(element('.mw-stage-coach')).getByRole('button', { name: /语音播报/ }));
+    expect(speak).toHaveBeenCalledTimes(1);
+    expect(speak.mock.calls[0][0].text).not.toContain('正在从 Valve .dem 录像提取');
   });
 });
