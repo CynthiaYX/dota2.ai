@@ -40,6 +40,7 @@ import {
   type Bi,
 } from './useMatchReviewMachine';
 import { HeroPickerView } from './HeroPickerView';
+import { HeroBriefingTheater } from './HeroBriefingTheater';
 import { ReviewWaitingView } from './ReviewWaitingView';
 import { DemUploadCard } from './DemUploadCard';
 import './agent.css';
@@ -809,6 +810,7 @@ export const AgentMatchPage: React.FC = () => {
   }
 
   let readySubnav: React.ReactNode = null;
+  let readyHeroTheater: React.ReactNode = null;
   let stageMainContent: React.ReactNode = null;
   let forceWideShell = Boolean(instantChatRail);
 
@@ -1003,6 +1005,33 @@ export const AgentMatchPage: React.FC = () => {
         />
       </>
     );
+    readyHeroTheater = (
+      <HeroBriefingTheater
+        matchId={matchId}
+        review={state.review}
+        lang={lang}
+        heroKey={hero.hero}
+        heroName={heroLabel(hero, lang)}
+        won={shareWon}
+        degraded={isDegradedReview}
+        hideVerdictEcho
+        evidenceContext={state.byok
+          ? {
+              snapshot: 'live',
+              localSnapshot: (state.baseline_snapshot as any) ?? null,
+            }
+          : {
+              model: writtenBy,
+              version: Number.isInteger(state.prompt_version) ? (state.prompt_version as number) : null,
+            }}
+        onJumpTime={showTraceVisuals ? jumpToMapSecond : undefined}
+        onAsk={ask}
+        onSendQuestion={(q, ctx) => {
+          setChatOpen(true);
+          chat.current?.send(q, ctx);
+        }}
+      />
+    );
   } else if (working) {
     const waitingStage = hasTrace && heroKey && !parsing ? (
       <TacticalStage
@@ -1125,6 +1154,7 @@ export const AgentMatchPage: React.FC = () => {
     <Shell wide={forceWideShell}>
       {header}
       {studioContextBar}
+      {readyHeroTheater}
       {activeChatRail ? (
         <div className="ag-layout" data-chat-open={chatOpen ? 'true' : 'false'}>
           {readySubnav}

@@ -4,6 +4,10 @@ import { trackEvent } from '../services/analytics';
 import { CoachProse } from '../coach/CoachProse';
 import { OwnModelCallout } from '../coach/OwnModel';
 import { SafeImg } from '../coach/ui';
+import { useCoachPreferences } from '../coach/coachStore';
+import { heroRenderSrc } from '../coach/HeroCoachStage';
+import { narrateToolStep, resolveCoachPersona } from '../../lib/agent/coachPersona.js';
+import { useDota2AiRuntime } from '../runtime/dota2aiRuntime';
 import { PanelToggleIcon } from './DotaIcons';
 
 /**
@@ -16,7 +20,7 @@ export interface ChatContext { label: string; refs: string[] }
 export interface ChatHandle {
   ask: (label: string, refs: string[]) => void;
   /** Ask this question now, as if typed and sent. False when the coach is still answering the last one. */
-  send: (question: string) => boolean;
+  send: (question: string, ctx?: ChatContext | null) => boolean;
   /** Focus the chat composer (queues focus until panel opens when currently closed). */
   focus: () => void;
 }
@@ -277,6 +281,9 @@ export const ChatRail = forwardRef<ChatHandle, {
   const logRef = useRef<HTMLDivElement>(null);
   const t = (b: Record<Lang, string>) => b[lang];
   const busy = turns.some((x) => x.pending);
+  const runtime = useDota2AiRuntime();
+  const { coachId } = useCoachPreferences('pvp');
+  const activePersona = resolveCoachPersona(coachId, { matchHeroKey: hero, matchHeroName: heroName, lang, surface: 'pvp' });
 
   const prevSessionRef = useRef(sessionKey);
 
@@ -388,7 +395,7 @@ export const ChatRail = forwardRef<ChatHandle, {
   }, [turns]);
 
   // The latest `send` for the handle below: it closes over the turns so far.
-  const sendRef = useRef<(text: string) => void>(() => {});
+  const sendRef = useRef<(text: string, ctx?: ChatContext | null) => void>(() => {});
   const busyRef = useRef(false);
   useImperativeHandle(ref, () => ({
     ask: (label, refs) => {
@@ -398,9 +405,9 @@ export const ChatRail = forwardRef<ChatHandle, {
       input.current?.focus();
       input.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
     },
-    send: (question) => {
+    send: (question, ctx = null) => {
       if (busyRef.current) { input.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); return false; }
-      sendRef.current(question);
+      sendRef.current(question, ctx);
       input.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
       return true;
     },
@@ -500,6 +507,7 @@ export const ChatRail = forwardRef<ChatHandle, {
         lang,
         question: sent,
         history,
+        coach: coachId,
         ...(model ? { model } : {}),
         ...(byokReview ? { byok_review: byokReview.review, byok_review_sig: byokReview.sig } : {}),
       }, {
@@ -591,7 +599,13 @@ export const ChatRail = forwardRef<ChatHandle, {
   };
 
   // After every render: the handle above always reaches the turns and the pinned moment as they are now.
-  useEffect(() => { sendRef.current = (text) => { void send(text, false); }; busyRef.current = busy; });
+  useEffect(() => {
+    sendRef.current = (text, ctx = null) => {
+      const hasExplicitCtx = Boolean(ctx && ctx.refs.length > 0);
+      void runTurn({ text, about: hasExplicitCtx, ctx: hasExplicitCtx ? ctx : null });
+    };
+    busyRef.current = busy;
+  });
 
   const activeSuffix = refSuffix(context, true);
   const maxUserChars = Math.max(0, MAX_WIRE_CHARS - activeSuffix.length);
@@ -607,6 +621,15 @@ export const ChatRail = forwardRef<ChatHandle, {
           <div className="ag-chat-head-row">
             <div className="ag-chat-title-wrap">
               <h2>{t(T.title)}</h2>
+              <span className="hc-chat-pill" title={activePersona.archetype}>
+                <img
+                  className="hc-mentor-thumb"
+                  src={heroRenderSrc(activePersona.heroKey, runtime.surface)}
+                  alt=""
+                  onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
+                />
+                <span>{activePersona.name}</span>
+              </span>
             </div>
             <div className="ag-chat-head-tools">
               {heroName && (
@@ -648,6 +671,10 @@ export const ChatRail = forwardRef<ChatHandle, {
               <p className="ag-q"><span>{t(T.you)}</span>{turn.q}</p>
               <div className="ag-a">
                 <span>{t(T.coach)}</span>
+                {turn.pending && turn.steps.length > 0 && (() => {
+                  const liveQuote = narrateToolStep(coachId, turn.steps[turn.steps.length - 1].tool, lang);
+                  return liveQuote ? <p className="hc-live-note">{activePersona.name}: {liveQuote}</p> : null;
+                })()}
                 {turn.steps.length > 0 && <ol className="ag-steps">{turn.steps.map((s, j) => <li key={j} className={turn.pending && j === turn.steps.length - 1 ? 'is-live' : ''}>{stepLabel(s, lang)}</li>)}</ol>}
                 {turn.pending && !turn.a && turn.steps.length === 0 && <p className="ag-none">{t(T.thinking)}</p>}
                 {turn.a && (
