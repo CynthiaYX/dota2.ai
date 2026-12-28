@@ -17,7 +17,7 @@
 
 ---
 
-**dota2.ai** es un coach de replays de Dota 2 nativo de IA (`v166`). En lugar de adivinar a partir del KDA final, descarga y analiza tu archivo **`.dem`** real de Valve / Perfect World, consulta **23 herramientas de consulta** junto con mecánicas exactas de habilidades y objetos del parche y **verifica en código cada marca de tiempo, número y referencia** antes de mostrarte **qué salió mal en ESTA partida y exactamente cómo jugar y armarte para ganar** — en **Español, English, 简体中文 y Русский**.
+**dota2.ai** es un coach de replays de Dota 2 nativo de IA (`v168`). En lugar de adivinar a partir del KDA final, descarga y analiza tu archivo **`.dem`** real de Valve / Perfect World, consulta **23 herramientas de consulta** junto con mecánicas exactas de habilidades y objetos del parche y **verifica en código cada marca de tiempo, número y referencia** antes de mostrarte **qué salió mal en ESTA partida y exactamente cómo jugar y armarte para ganar** — en **Español, English, 简体中文 y Русский**.
 
 ---
 
@@ -102,7 +102,7 @@ Todo lo siguiente sale directamente de una partida real incluida en este reposit
 | Peleas, muertes y wards | `fight_report`, `fight_timeline`, `game_state`, `death_context`, `save_report`, `ward_report` |
 | Habilidades y objetos | `ability_audit`, `skill_build`, `immunity_windows`, `item_analysis`, `power_spikes` |
 | Draft y fase de líneas | `draft_and_timing`, `lane_report` |
-| Detalle de registros completos | `replay_query` |
+| Eventos, distancia entre dos héroes e ingresos por fuente | `replay_query` |
 | Datos del parche, mecánicas y referencias | `match_patch_data`, `mechanics_lookup`, `match_baselines` |
 | Web (solo lectura, nunca citada) | `web_search` |
 
@@ -209,6 +209,8 @@ node packages/cli/bin/dota2ai.js trace
 ```
 
 Consulta [`packages/cli`](packages/cli/README.md) para ver todas las opciones (`recent`, `scoreboard`, `ask`, `matchup`, `prepare`, `wiki`, `trace`) y [`https://dota2.ai/llms.txt`](https://dota2.ai/llms.txt) para los endpoints públicos HTTP JSON.
+
+Para las comprobaciones en serie, `POST /api/agent/:matchId/review/guarded` utiliza los mismos parámetros y cuotas. Cada análisis nuevo exige verificar con el proveedor que queda margen sobre la reserva. Si falla la comprobación, detén la evaluación. Leer un análisis guardado no consume tokens.
 
 ---
 
