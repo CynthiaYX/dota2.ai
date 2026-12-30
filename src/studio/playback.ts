@@ -211,9 +211,9 @@ export function selectedEvent(b: Playback, s: Shot) {
 
 /** A manually chosen log row owns the heading for its short replay. The
  * live ticker may move to a nearby cast, but a bare clock never names one. */
-export function pinnedAction(b: Playback, s: Shot) {
+export function pinnedAction(b: Playback, s: Shot, includeGuided = false) {
   const {eventRef,frameAt,range}=s;
-  if (s.stop!=null || s.overview || s.inspect || s.mode==='video' || frameAt==null ||
+  if ((!includeGuided && s.stop!=null) || s.overview || s.inspect || s.mode==='video' || frameAt==null ||
       !eventRef || eventRef===CLOCK_ONLY) return null;
   if (range ? frameAt<range.from || frameAt>range.to : s.playing || s.time!==frameAt) return null;
   const e=eventAt(b,frameAt,eventRef);
@@ -261,6 +261,20 @@ export type Stop = {
 };
 
 export const stopRef = (s: Stop) => s.pair?.cue.ref ?? s.anchors?.[0]?.refs[0];
+
+/** Keep a chapter's explicit 4–30 second evidence window. A shared log
+ * row supplies the identity of the death but not a different duration. */
+export function deathSource(event: ReplayEvent | null, chosen?:string, chapter?:Stop|null) {
+  if (event?.kind!=='death' || !event.cite?.startsWith('death:')) return;
+  const base=event.cite;
+  const owns=(ref?:string)=>ref?.replace(/:w\d{1,2}$/,'')===base;
+  const refs=new Set(chapter?.evidence.flatMap(e=>e.refs).filter(owns));
+  // A language bookmark can carry the same death with a different
+  // duration. Its old window cannot override the current chapter.
+  if (chosen && owns(chosen) && (!refs.size || refs.has(chosen))) return chosen;
+  if (refs.size>1) return;
+  return [...refs][0] ?? base;
+}
 
 /** Only prose clicks may restore fractional clocks. An explicit sample,
  * a shared clock and a scrub each keep the time the player chose. */
