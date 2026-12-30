@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { SHOWCASE_REVIEWS } from '../../lib/agent/showcase.js';
 import { CoachApiError, fetchScoreboard } from '../coach/api';
+import { sameReplaySeat } from '../coach/reviewIntent';
 import { limitText, modelLimit, type Limit } from '../coach/ModelLimit';
 import { normalizePublicAccountId } from '../user/userStore';
 import { markMatchReviewed, myAccountIdSet, useUserState } from '../user/userStore';
@@ -309,7 +311,7 @@ function limitFor(state:ReviewState|null) {
   if(state?.status==='failed') return modelLimit(state.reason);
 }
 
-export function useMatchReviewMachine(matchId: string, lang: Lang) {
+export function useMatchReviewMachine(matchId: string, lang: Lang, submittedGame = false) {
   const [search, setSearch] = useSearchParams();
   const user = useUserState();
   const runtime = useDota2AiRuntime();
@@ -321,7 +323,11 @@ export function useMatchReviewMachine(matchId: string, lang: Lang) {
   const [autoHeroDismissedFor, setAutoHeroDismissedFor] = useState<string | null>(null);
   const t = (b: Bi) => b[lang] ?? b.en;
   const valid = parseMatchInput(matchId) === matchId;
-  const [avail, setAvail] = useState<Availability | null>(null);
+  const [availability, setAvail] = useState<Availability | null>(null);
+  // Never carry the previous game's roster across a route change, even
+  // for the single render before the new lookup effect runs.
+  const loadedFor = useRef('');
+  const avail = loadedFor.current === matchId ? availability : null;
   const [availError, setAvailError] = useState(false);
   const [report, setReport] = useState<CoachReport | null | 'failed'>(null);
   const [scoreboardError, setScoreboardError] = useState<{ status?: number; code?: string; retryAfterSec?: number } | null>(null);
@@ -383,6 +389,7 @@ export function useMatchReviewMachine(matchId: string, lang: Lang) {
         clearMatchIntent();
       }
       setAvailError(false);
+      loadedFor.current = matchId;
       setAvail(next);
       setAvailTick((n) => n + 1);
       return true;
@@ -469,7 +476,7 @@ export function useMatchReviewMachine(matchId: string, lang: Lang) {
   // ?hero=<key>, or an older ?p=<slot> link resolved through the scoreboard.
   const explicitHero = useMemo(() => {
     const key = search.get('hero');
-    if (key) return roster.find((h) => h.hero === key) ?? null;
+    if (key) return roster.find((h) => h.hero === key) ?? roster.find((h) => sameReplaySeat(key,h.hero)) ?? null;
     const slot = search.has('p') ? Number(search.get('p')) : null;
     const id = slot != null && board ? board.players?.[slot]?.hero.id : null;
     return id != null ? roster.find((h) => h.hero_id === id) ?? null : null;
@@ -494,7 +501,19 @@ export function useMatchReviewMachine(matchId: string, lang: Lang) {
     return roster.find((h) => h.hero_id === matchedMySeat.hero.id || h.hero === matchedMySeat.hero.slug) ?? null;
   }, [explicitHero, search, arrivedBy, autoHeroDismissedFor, matchId, matchedMySeat, roster]);
 
-  const hero = explicitHero ?? autoHero;
+  // A fresh, bare game number asks to watch the match. A bound account
+  // still wins. Otherwise start from an existing showcase seat or the
+  // first replay seat. This is a viewing angle, never a claim of identity.
+  const guidedEntry = submittedGame && !arrivedBy && !inDsh && autoHeroDismissedFor !== matchId &&
+    !['hero','p','ref','mode','t','event','frame','view','film'].some(key => search.has(key)) &&
+    !!avail && !avail.midway_match_id && avail.review_supported !== false &&
+    !board?.match?.is_pve && board?.match?.match_type !== 'pve' && board?.match?.review_supported !== false &&
+    (avail.trace || !avail.degraded_available);
+  const openingHero = guidedEntry && avail?.trace && (!user.accounts.length || report)
+    ? roster.find(h => SHOWCASE_REVIEWS.some(s => s.matchId === matchId && s.hero === h.hero)) ?? roster[0]
+    : null;
+  const hero = explicitHero ?? autoHero ?? openingHero ?? null;
+  const spectator = !!hero && !explicitHero && !autoHero;
   const autoSelectedMine = Boolean(!explicitHero && autoHero);
   const heroKey = hero?.hero ?? null;
   const selectedPlayer = useMemo(() => {
@@ -502,8 +521,8 @@ export function useMatchReviewMachine(matchId: string, lang: Lang) {
     return board.players.find((p) => (hero.hero_id != null && p.hero.id === hero.hero_id) || p.hero.slug === hero.hero) ?? null;
   }, [hero, board]);
   const selectedPlayerAccountId = useMemo(
-    () => normalizePublicAccountId(selectedPlayer?.account_id),
-    [selectedPlayer],
+    () => spectator ? null : normalizePublicAccountId(selectedPlayer?.account_id),
+    [selectedPlayer, spectator],
   );
   const selectedPlayerRole = useMemo(() => {
     const role = selectedPlayer?.role;
@@ -568,7 +587,7 @@ export function useMatchReviewMachine(matchId: string, lang: Lang) {
   const pickHero = (key: string | null, at?:number) => {
     if (!key) setAutoHeroDismissedFor(matchId);
     const next = new URLSearchParams(search);
-    next.delete('p'); next.delete('pos');
+    next.delete('p'); next.delete('pos'); next.delete('film');
     if (key) next.set('hero', key); else next.delete('hero');
     if (typeof at==='number' && Number.isFinite(at) && at>=0) {
       const time=String(Math.floor(at*10+1e-6)/10);
@@ -958,6 +977,7 @@ export function useMatchReviewMachine(matchId: string, lang: Lang) {
   async function sendPrepare(): Promise<boolean> {
     if (isPveUnsupported) return false;
     if (preparing.current === matchId) { joined.current.add(selection); return true; }
+    if (guidedEntry && !heroKey) setNotice(null);
     preparing.current = matchId;
     setPreparingFor(matchId);
     joined.current = new Set([selection]);
@@ -1035,7 +1055,11 @@ export function useMatchReviewMachine(matchId: string, lang: Lang) {
   // Safety net against staying indefinitely on "Fetch the replay".
   const [nonePolls, setNonePolls] = useState(0);
   const preparingHere = preparingFor === matchId;
-  const strandedNone = Boolean(intent && !wait && !notice && avail && !hasTrace && avail.can_parse && !parsing && !expectTrace && !preparingHere && parse?.status === 'none' && resumed.current);
+  // A submitted number can start parsing before there is a roster to pick
+  // from. Give this path the same bounded wait, without a stored paid intent.
+  const watchingParse = (intent && resumed.current && !expectTrace) || (guidedEntry && !heroKey);
+  const strandedNone = Boolean(watchingParse && !wait && !notice && avail && !hasTrace && avail.can_parse &&
+    !parsing && !preparingHere && (parse?.status === 'none' || (!parse && guidedEntry)));
   useEffect(() => {
     if (!strandedNone) { setNonePolls(0); return undefined; }
     if (nonePolls >= PARSE_STALL_RECOVERY.maxPolls) {
@@ -1103,6 +1127,7 @@ export function useMatchReviewMachine(matchId: string, lang: Lang) {
 
   return {
     valid, search, setSearch, arrivedBy, avail, availError, report, scoreboardError, board, roster, hero, heroKey, autoSelectedMine,
+    guidedEntry, spectator, selectionLoaded: stateBaseRef.current === reviewBaseSelection,
     selectedPlayerAccountId, selectedPlayerRole, isPveUnsupported,
     offered, defaultModel, model, pickModel, labelForModel, waitForModel,
     writer, writtenBy, slow, goTime, workTime, hasTrace, degradedAvailable, canReview, parse, parsing,

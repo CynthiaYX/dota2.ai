@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitReviewInput, takePerspective } from './reviewIntent';
+import { sameReplaySeat, splitReviewInput, takePerspective } from './reviewIntent';
 import { detectSmartInput } from './useGameLookup';
 
 describe('pasting a match and a question', () => {
@@ -20,6 +20,16 @@ describe('pasting a match and a question', () => {
     expect(takePerspective(question)).toEqual({ question });
   });
 
+  it('maps canonical names to replay seats without redirecting another hero’s request',()=>{
+    expect(sameReplaySeat('queenofpain','queen_of_pain')).toBe(true);
+    expect(sameReplaySeat('queen_of_pain','queen_of_pain')).toBe(true);
+    expect(sameReplaySeat('queenofpain','templar_assassin')).toBe(false);
+    expect(sameReplaySeat('queen-of-pain','queen_of_pain')).toBe(false);
+    expect(sameReplaySeat('queenofpain',null)).toBe(false);
+    const link='dota2.ai/r/12?hero=queen_of_pain&t=9&film=queen_of_pain';
+    expect(splitReviewInput(link,'match')).toMatchObject({hero:'queenofpain',film:'queen_of_pain'});
+  });
+
   it('brings a shared clock into the same review, giving precedence to explicit identity', () => {
     const link = 'www.dota2.ai/r/9100904020?hero=axe&t=1647.4&model=no&question=no';
     expect(splitReviewInput(link, 'match')).toEqual({ value: link, mode: 'match', hero: 'axe', time: 1647.4, question: '' });
@@ -27,6 +37,10 @@ describe('pasting a match and a question', () => {
     expect(splitReviewInput('dota2.ai/r/12?t=0', 'match')).toHaveProperty('time', 0);
     expect(splitReviewInput(link+'&event=log%3Acast%3A1081', 'match')).toHaveProperty('event','log:cast:1081');
     expect(splitReviewInput(link+'&frame=clock','match')).toHaveProperty('clockOnly',true);
+    expect(splitReviewInput(link+'&film=phantom_assassin','match')).toHaveProperty('film','phantom_assassin');
+    for (const u of [link+'&film=https://example.org',link+'&film=unknown','dota2.ai/r/12?hero=axe&film=axe']) {
+      expect(splitReviewInput(u,'match')).not.toHaveProperty('film');
+    }
     for (const url of [link+'&frame=private',link+'&frame=clock&event=log:cast:1','dota2.ai/r/12?frame=clock']) {
       expect(splitReviewInput(url,'match')).not.toHaveProperty('clockOnly');
     }

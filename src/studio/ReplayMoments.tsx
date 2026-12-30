@@ -2,29 +2,45 @@ import React, {useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {modifierImpact} from '../../packages/review-engine/src/trace/modifierImpact.js';
 import {CLOCK_ONLY, eventIndex, fmt, matchesEvent, parseClock, replayRange, type Lang, type Playback, type ReplayEvent, type Shot} from './playback';
 import type {Playhead} from '../agent/ChatRail';
-import {eventText, label} from './replayCopy';
+import {eventText, label, type Label} from './replayCopy';
 import {CirclePlay} from '../coach/Icons';
 
 type Category='ultimates'|'deaths'|'kills'|'buildings'|'rosh';
 
+// Item use and ability casts are combat-log rows. Control spans are
+// samples, never evidence of a command, a failed cast or its cause.
+export function localSequence(b:Playback, seat:number, at:number) {
+  const hero=b.heroes[seat];
+  if (!hero?.singleBody || !Number.isFinite(at) || at<b.from || at>b.to) return null;
+  const from=Math.max(b.from,at-7),to=Math.min(b.to,at+7);
+  const rows=b.events.filter(e=>e.t>=from && e.t<=to && e.actor===seat && e.key &&
+    (e.kind==='cast' || e.kind==='item'));
+  const states=hero.controls?.filter(([start,end])=>start<=to && end>from)
+    .sort(([a],[b])=>a-b);
+  return rows.length ? {k:'nearbyActions' as const,rows,states} : null;
+}
+
 /** A replay index, never an automated verdict. Only show positive log entries.
  * Absence of a cast row does not prove a player held a skill. */
-export function replayMoments(board:Playback){
-  const seat=board.heroes.findIndex(h=>h.side==='me');
+export function replayMoments(board:Playback,focus?:number){
+  const seat=focus ?? board.heroes.findIndex(h=>h.side==='me');
+  if(!board.heroes[seat]) return [];
+  const enemy=board.heroes[seat].side==='enemy';
   const keys=new Set(board.heroes[seat]?.abilities?.filter(a=>a.ultimate).map(a=>a.key));
   const group:Record<Category,ReplayEvent[]>={ultimates:[],deaths:[],kills:[],buildings:[],rosh:[]};
   for(const e of board.events){
     if(!Number.isFinite(e.t) || e.t<board.from || e.t>board.to) continue;
     if(e.kind==='cast' && e.actor===seat && e.key && keys.has(e.key)) group.ultimates.push(e);
     if(e.kind==='death' && e.target===seat) group.deaths.push(e);
-    if(e.kind==='death' && e.actor===seat && e.target!=null && board.heroes[e.target]?.side==='enemy') group.kills.push(e);
-    if(e.kind==='building') group.buildings.push(e);
-    if(e.kind==='roshan') group.rosh.push(e);
+    if(e.kind==='death' && e.actor===seat && e.target!=null && board.heroes[e.target] &&
+        (board.heroes[e.target].side==='enemy')!==enemy) group.kills.push(e);
+    if(focus==null && e.kind==='building') group.buildings.push(e);
+    if(focus==null && e.kind==='roshan') group.rosh.push(e);
   }
   return (Object.keys(group) as Category[]).filter(k=>group[k].length).map(k=>({k,rows:group[k]}));
 }
 
-type Props={board:Playback;lang:Lang;shot:Shot;play:(e:ReplayEvent)=>void};
+type Props={board:Playback;lang:Lang;shot:Shot;play:(e:ReplayEvent)=>void;focus?:number};
 
 // A cast and an applied state are separate log entries. Pair observations
 // only at the same recorded tenth with matching names and source order.
@@ -171,9 +187,12 @@ export function QuestionReplay({board,at,lang,onOpen}:Pick<Props,'board'|'lang'>
   </div>;
 }
 
-export function ReplayMoments({board,lang,shot,play}:Props){
-  const groups=useMemo(()=>replayMoments(board),[board]);
-  const [group,setGroup]=useState<{k:Category;ref?:string}>();
+export function ReplayMoments({board,lang,shot,play,focus}:Props){
+  const all=useMemo(()=>replayMoments(board,focus),[board,focus]);
+  const at=focus==null ? null : shot.time;
+  const local=useMemo(()=>at==null || focus==null ? null : localSequence(board,focus,at),[board,focus,at]);
+  const groups=local ? [local,...all] : all;
+  const [group,setGroup]=useState<{k:Category|'nearbyActions';ref?:string}>();
   const list=useRef<HTMLDivElement>(null);
   const t=label(lang);
   const active=groups.find(g=>g.rows.some(e=>e.ref===shot.eventRef));
@@ -195,8 +214,7 @@ export function ReplayMoments({board,lang,shot,play}:Props){
       const a=board.heroes[e.actor], victim=board.heroes[e.target];
       if(a && victim && board.names[a.hero] && board.names[victim.hero]) return [board.names[a.hero],t('killed'),board.names[victim.hero]].join(' ');
     }
-    // Every ultimate in this list belongs to the selected player.
-    return eventText(board,e,lang,{omitCaster:e.kind==='cast'});
+    return eventText(board,e,lang,{omitCaster:e.kind==='cast' || e.kind==='item'});
   }
   if(!current) return null;
   return <section className="rd-moments" aria-label={t('momentList')}>
@@ -204,6 +222,12 @@ export function ReplayMoments({board,lang,shot,play}:Props){
       {groups.map(({k,rows})=><button type="button" key={k} aria-pressed={current.k===k}
         onClick={()=>setGroup({k,ref:shot.eventRef})}>{t(k)}<small>{rows.length}</small></button>)}
     </div>
+    {current.k==='nearbyActions' && !!current.states?.length && <div className="rd-states">
+      <span>{t('sampledStates')}</span>
+      {current.states.map(([from,to,key])=><span key={[from,to,key].join(':')}>
+        {t(key as Label)} <time>{fmt(from,true)}–{fmt(to,true)}</time>
+      </span>)}
+    </div>}
     <div className="rd-moments-list" data-local-play="" key={current.k} ref={list}>
       {current.rows.map(e=><button key={e.ref} type="button" onClick={()=>play(e)}
         aria-current={shot.eventRef===e.ref?'true':undefined}>
